@@ -30,14 +30,24 @@ import (
 )
 
 const (
-	pageMarginL  = 18.0
-	pageMarginR  = 18.0
-	pageContentW = 210.0 - pageMarginL - pageMarginR // 174mm
-	pageTopY     = 34.0
+	pageMarginL  = 15.0
+	pageMarginR  = 15.0
+	pageContentW = 210.0 - pageMarginL - pageMarginR // 180mm
+	pageTopY     = 29.0
+	pageBottomY  = 277.0
 )
 
 var (
 	htmlTagRe = regexp.MustCompile(`<[^>]*>`)
+	monoTokenRe = regexp.MustCompile(
+		`Rs\.\s*[\d,]+(?:\.\d+)?` +
+			`|₹\s*[\d,]+(?:\.\d+)?` +
+			`|\b[A-Z]{5}[0-9]{4}[A-Z]\b` +
+			`|\+91[\s-]?\d{5}[\s-]?\d{5}` +
+			`|\b\d{10}\b` +
+			`|\b\d{4}-\d{2}-\d{2}\b` +
+			`|\b\d{2}\s+[A-Za-z]{3}\s+\d{4}\b`,
+	)
 )
 
 type rgbColor struct {
@@ -45,6 +55,7 @@ type rgbColor struct {
 }
 
 var (
+	colorBlack    = rgbColor{0, 0, 0}
 	colorSlate900 = rgbColor{15, 23, 42}
 	colorSlate800 = rgbColor{30, 41, 59}
 	colorSlate600 = rgbColor{71, 85, 105}
@@ -61,6 +72,7 @@ type textSegment struct {
 	bold      bool
 	italic    bool
 	underline bool
+	mono      bool
 	color     *rgbColor
 }
 
@@ -290,7 +302,7 @@ func buildAgreementPDFBytes(templateBody, templateFooter string, req CreateAgree
 	}
 	fontCfg := configurePDFFonts(pdf)
 	pdf.SetMargins(pageMarginL, pageTopY, pageMarginR)
-	pdf.SetAutoPageBreak(true, 18)
+	pdf.SetAutoPageBreak(true, 297.0-pageBottomY)
 	pdf.AliasNbPages("")
 
 	pdf.SetHeaderFunc(func() {
@@ -312,9 +324,9 @@ func buildAgreementPDFBytes(templateBody, templateFooter string, req CreateAgree
 
 func renderPDFHeader(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, logoPath string) {
 	if logoPath != "" {
-		pdf.ImageOptions(logoPath, pageMarginL, 10.0, 35, 0, false, fpdf.ImageOptions{ImageType: "PNG"}, 0, "")
+		pdf.ImageOptions(logoPath, pageMarginL, 8.0, 35, 0, false, fpdf.ImageOptions{ImageType: "PNG"}, 0, "")
 	} else {
-		pdf.SetXY(pageMarginL, 11.5)
+		pdf.SetXY(pageMarginL, 9.5)
 		pdf.SetFont(fontCfg.family, "B", 14)
 		pdf.SetTextColor(colorGreen700.r, colorGreen700.g, colorGreen700.b)
 		pdf.CellFormat(42, 6, "SettleXpert", "", 0, "L", false, 0, "")
@@ -322,34 +334,34 @@ func renderPDFHeader(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, logoPath string) {
 
 	rightX := 210.0 - pageMarginR
 
-	pdf.SetXY(72, 9.5)
+	pdf.SetXY(72, 8.0)
 	pdf.SetFont(fontCfg.family, "B", 10.5)
 	pdf.SetTextColor(colorSlate900.r, colorSlate900.g, colorSlate900.b)
-	pdf.CellFormat(rightX-72, 4.6, "SETTLEXPERT LLP", "", 1, "R", false, 0, "")
+	pdf.CellFormat(rightX-72, 4.4, "SETTLEXPERT LLP", "", 1, "R", false, 0, "")
 
-	pdf.SetXY(72, 14.3)
+	pdf.SetXY(72, 12.6)
 	pdf.SetFont(fontCfg.family, "", 7.8)
 	pdf.SetTextColor(colorSlate800.r, colorSlate800.g, colorSlate800.b)
-	pdf.CellFormat(rightX-72, 3.8, "CB-201, Naraina Vihar, Ring Road, New Delhi, Delhi, India", "", 1, "R", false, 0, "")
+	pdf.CellFormat(rightX-72, 3.6, "CB-201, Naraina Vihar, Ring Road, New Delhi, Delhi, India", "", 1, "R", false, 0, "")
 
 	bullet := cleanText(fontCfg, " • Email: ")
 	line3 := []textSegment{
 		{text: "Phone: ", color: &colorSlate600},
-		{text: "+91 89292 23949", bold: true, color: &colorSlate900},
+		{text: "+91 89292 23949", bold: true, mono: true, color: &colorSlate900},
 		{text: bullet, color: &colorSlate600},
 		{text: "info@settlexpert.com", bold: true, color: &colorSlate900},
 	}
-	renderRightAlignedSegments(pdf, fontCfg, rightX, 18.2, 3.8, 7.8, line3)
+	renderRightAlignedSegments(pdf, fontCfg, rightX, 16.3, 3.6, 7.8, line3)
 
 	line4 := []textSegment{
 		{text: "Website: ", color: &colorSlate600},
 		{text: "www.settlexpert.com", bold: true, color: &colorSlate900},
 	}
-	renderRightAlignedSegments(pdf, fontCfg, rightX, 22.0, 3.8, 7.8, line4)
+	renderRightAlignedSegments(pdf, fontCfg, rightX, 20.0, 3.6, 7.8, line4)
 
 	pdf.SetDrawColor(colorGreen700.r, colorGreen700.g, colorGreen700.b)
-	pdf.SetLineWidth(0.55)
-	pdf.Line(pageMarginL, 27.5, rightX, 27.5)
+	pdf.SetLineWidth(0.6)
+	pdf.Line(pageMarginL, 25.0, rightX, 25.0)
 	pdf.SetXY(pageMarginL, pageTopY)
 }
 
@@ -358,29 +370,34 @@ func renderRightAlignedSegments(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, rightX, y
 	pdf.SetCellMargin(0)
 	defer pdf.SetCellMargin(prevMargin)
 
-	totalW := 0.0
-	for _, s := range segs {
+	segFont := func(s textSegment) (string, string, float64, string) {
 		style := ""
 		if s.bold {
 			style = "B"
 		}
-		pdf.SetFont(fontCfg.family, style, size)
-		totalW += pdf.GetStringWidth(s.text)
+		if s.mono {
+			return "Courier", style, size - 0.3, sanitizeForLatin1PDF(s.text)
+		}
+		return fontCfg.family, style, size, s.text
+	}
+
+	totalW := 0.0
+	for _, s := range segs {
+		fam, style, fSize, txt := segFont(s)
+		pdf.SetFont(fam, style, fSize)
+		totalW += pdf.GetStringWidth(txt)
 	}
 	pdf.SetXY(rightX-totalW, y)
 	for _, s := range segs {
-		style := ""
-		if s.bold {
-			style = "B"
-		}
 		c := colorSlate800
 		if s.color != nil {
 			c = *s.color
 		}
-		pdf.SetFont(fontCfg.family, style, size)
+		fam, style, fSize, txt := segFont(s)
+		pdf.SetFont(fam, style, fSize)
 		pdf.SetTextColor(c.r, c.g, c.b)
-		w := pdf.GetStringWidth(s.text)
-		pdf.CellFormat(w, h, s.text, "", 0, "L", false, 0, "")
+		w := pdf.GetStringWidth(txt)
+		pdf.CellFormat(w, h, txt, "", 0, "L", false, 0, "")
 	}
 }
 
@@ -444,7 +461,7 @@ func replacePlaceholders(cfg pdfFontConfig, text string, replacements map[string
 	return cleanText(cfg, out)
 }
 
-func collectInlineHTML(cfg pdfFontConfig, n *xhtml.Node, b, it, u bool, defaultColor *rgbColor, replacements map[string]string, pageNo int, out *[]textSegment) {
+func collectInlineHTML(cfg pdfFontConfig, n *xhtml.Node, b, it, u, mono bool, defaultColor *rgbColor, replacements map[string]string, pageNo int, out *[]textSegment) {
 	switch n.Type {
 	case xhtml.TextNode:
 		if n.Data == "" {
@@ -455,10 +472,11 @@ func collectInlineHTML(cfg pdfFontConfig, n *xhtml.Node, b, it, u bool, defaultC
 			bold:      b,
 			italic:    it,
 			underline: u,
+			mono:      mono,
 			color:     defaultColor,
 		})
 	case xhtml.ElementNode:
-		nb, nit, nu := b, it, u
+		nb, nit, nu, nmono := b, it, u, mono
 		switch strings.ToLower(n.Data) {
 		case "strong", "b":
 			nb = true
@@ -466,12 +484,23 @@ func collectInlineHTML(cfg pdfFontConfig, n *xhtml.Node, b, it, u bool, defaultC
 			nit = true
 		case "u":
 			nu = true
+		case "code", "kbd", "samp":
+			nmono = true
+		case "span":
+			for _, a := range n.Attr {
+				if strings.EqualFold(a.Key, "style") && strings.Contains(strings.ToLower(a.Val), "monospace") {
+					nmono = true
+				}
+				if strings.EqualFold(a.Key, "class") && strings.Contains(strings.ToLower(a.Val), "mono") {
+					nmono = true
+				}
+			}
 		case "br":
 			*out = append(*out, textSegment{text: "\n"})
 			return
 		}
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			collectInlineHTML(cfg, c, nb, nit, nu, defaultColor, replacements, pageNo, out)
+			collectInlineHTML(cfg, c, nb, nit, nu, nmono, defaultColor, replacements, pageNo, out)
 		}
 	}
 }
@@ -485,19 +514,21 @@ func renderPDFFooter(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, templateFooter strin
 	pdf.SetY(-15)
 	pdf.SetDrawColor(colorBorder.r, colorBorder.g, colorBorder.b)
 	pdf.SetLineWidth(0.25)
-	pdf.Line(pageMarginL, 281, 210.0-pageMarginR, 281)
-	pdf.SetY(282.5)
+	pdf.Line(pageMarginL, 281.5, 210.0-pageMarginR, 281.5)
+	pdf.SetY(283.0)
+
+	const footerSize = 9.0
 
 	root := parseWrappedHTML(templateFooter)
 	if root == nil {
-		pdf.SetFont(fontCfg.family, "", 7.8)
+		pdf.SetFont(fontCfg.family, "I", footerSize)
 		pdf.SetTextColor(colorSlate500.r, colorSlate500.g, colorSlate500.b)
 		pdf.CellFormat(pageContentW, 4.4, replacePlaceholders(fontCfg, footerPlain, replacements, pdf.PageNo()), "", 0, "C", false, 0, "")
 		return
 	}
 
 	drawFooterLine := func(segs []textSegment, align string) {
-		if len(segs) == 0 || pdf.GetY() > 292 {
+		if len(segs) == 0 || pdf.GetY() > 290 {
 			return
 		}
 		prevMargin := pdf.GetCellMargin()
@@ -522,7 +553,7 @@ func renderPDFFooter(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, templateFooter strin
 			if seg.underline {
 				style += "U"
 			}
-			pdf.SetFont(fontCfg.family, style, 7.8)
+			pdf.SetFont(fontCfg.family, style, footerSize)
 			w := pdf.GetStringWidth(seg.text)
 			spans = append(spans, span{text: seg.text, style: style, width: w})
 			totalW += w
@@ -530,9 +561,9 @@ func renderPDFFooter(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, templateFooter strin
 
 		if len(spans) == 1 && (align == "C" || align == "R" || align == "L") {
 			pdf.SetX(pageMarginL)
-			pdf.SetFont(fontCfg.family, spans[0].style, 7.8)
+			pdf.SetFont(fontCfg.family, spans[0].style, footerSize)
 			pdf.SetTextColor(colorSlate500.r, colorSlate500.g, colorSlate500.b)
-			pdf.CellFormat(pageContentW, 4.2, spans[0].text, "", 1, align, false, 0, "")
+			pdf.CellFormat(pageContentW, 4.4, spans[0].text, "", 1, align, false, 0, "")
 			return
 		}
 
@@ -546,10 +577,10 @@ func renderPDFFooter(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, templateFooter strin
 		pdf.SetX(startX)
 		pdf.SetTextColor(colorSlate500.r, colorSlate500.g, colorSlate500.b)
 		for _, sp := range spans {
-			pdf.SetFont(fontCfg.family, sp.style, 7.8)
-			pdf.CellFormat(sp.width, 4.2, sp.text, "", 0, "L", false, 0, "")
+			pdf.SetFont(fontCfg.family, sp.style, footerSize)
+			pdf.CellFormat(sp.width, 4.4, sp.text, "", 0, "L", false, 0, "")
 		}
-		pdf.Ln(4.2)
+		pdf.Ln(4.4)
 	}
 
 	var walkFooter func(*xhtml.Node)
@@ -562,7 +593,7 @@ func renderPDFFooter(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, templateFooter strin
 			case "p", "h1", "h2", "h3", "blockquote", "div":
 				align := extractNodeAlign(c, "C")
 				var segs []textSegment
-				collectInlineHTML(fontCfg, c, false, false, false, &colorSlate500, replacements, pdf.PageNo(), &segs)
+				collectInlineHTML(fontCfg, c, false, true, false, false, &colorSlate500, replacements, pdf.PageNo(), &segs)
 				var cur []textSegment
 				for _, s := range segs {
 					if s.text == "\n" {
@@ -584,10 +615,19 @@ func renderPDFFooter(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, templateFooter strin
 }
 
 func renderHTMLAgreementBody(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, htmlBody string, replacements map[string]string, req CreateAgreementRequest) {
+	const (
+		titleSize    = 14.25 // 19px
+		headingSize  = 13.5  // 18px
+		bodySize     = 12.75 // 17px
+		bodyLineH    = 7.2   // 1.6 line-height at 17px
+		footnoteSize = 9.0   // 12px
+		footnoteH    = 5.0
+	)
+
 	root := parseWrappedHTML(htmlBody)
 	if root == nil {
 		txt := replacePlaceholders(fontCfg, strings.TrimSpace(stripHTMLTags(htmlBody)), replacements, 0)
-		renderRichWrappedTextAligned(pdf, fontCfg, pageMarginL, pageContentW, 5.4, 10, "L", []textSegment{
+		renderRichWrappedTextAligned(pdf, fontCfg, pageMarginL, pageContentW, bodyLineH, bodySize, "L", []textSegment{
 			{text: txt, color: &colorSlate800},
 		})
 		return
@@ -609,7 +649,7 @@ func renderHTMLAgreementBody(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, htmlBody str
 					renderRichWrappedTextAligned(pdf, fontCfg, x, w, lineH, size, align, current)
 					current = nil
 				} else {
-					pdf.Ln(lineH * 0.6)
+					pdf.Ln(lineH * 0.5)
 				}
 				continue
 			}
@@ -630,34 +670,46 @@ func renderHTMLAgreementBody(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, htmlBody str
 			align := extractNodeAlign(c, "L")
 			switch tag {
 			case "h1", "h2", "h3":
+				isMainTitle := tag == "h1"
 				var segs []textSegment
-				collectInlineHTML(fontCfg, c, true, false, false, &colorSlate900, replacements, 0, &segs)
-				if plainFromSegs(segs) == "" {
+				collectInlineHTML(fontCfg, c, true, false, isMainTitle, false, &colorBlack, replacements, 0, &segs)
+				plain := plainFromSegs(segs)
+				if plain == "" {
 					continue
 				}
-				if pdf.GetY() > 252 {
+				if tag == "h2" && align == "C" && strings.EqualFold(plain, "CONSULTANCY AGREEMENT") {
+					isMainTitle = true
+				}
+				if isMainTitle {
+					for idx := range segs {
+						segs[idx].text = strings.ToUpper(segs[idx].text)
+						segs[idx].underline = true
+						segs[idx].color = &colorBlack
+					}
+				}
+				if pdf.GetY() > pageBottomY-22 {
 					pdf.AddPage()
 				}
-				pdf.Ln(2.5)
-				size := 10.8
-				if tag == "h1" {
-					size = 12.8
-				} else if tag == "h2" {
-					size = 11.8
+				pdf.Ln(2.0)
+				size := headingSize
+				lineH := 6.6
+				if isMainTitle {
+					size = titleSize
+					lineH = 7.0
 				}
-				renderBlockSegs(pageMarginL, pageContentW, 5.8, size, align, segs)
-				pdf.Ln(1.5)
+				renderBlockSegs(pageMarginL, pageContentW, lineH, size, align, segs)
+				pdf.Ln(1.4)
 
 			case "hr":
-				if pdf.GetY() > 268 {
+				if pdf.GetY() > pageBottomY-10 {
 					pdf.AddPage()
 				}
-				pdf.Ln(2)
+				pdf.Ln(1.8)
 				y := pdf.GetY()
 				pdf.SetDrawColor(colorBorder.r, colorBorder.g, colorBorder.b)
 				pdf.SetLineWidth(0.35)
 				pdf.Line(pageMarginL, y, 210.0-pageMarginR, y)
-				pdf.Ln(3)
+				pdf.Ln(2.4)
 
 			case "ul", "ol":
 				idx := 0
@@ -667,11 +719,11 @@ func renderHTMLAgreementBody(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, htmlBody str
 					}
 					idx++
 					var segs []textSegment
-					collectInlineHTML(fontCfg, li, false, false, false, &colorSlate800, replacements, 0, &segs)
+					collectInlineHTML(fontCfg, li, false, false, false, false, &colorSlate800, replacements, 0, &segs)
 					if plainFromSegs(segs) == "" {
 						continue
 					}
-					if pdf.GetY() > 270 {
+					if pdf.GetY()+bodyLineH > pageBottomY {
 						pdf.AddPage()
 					}
 					prefix := cleanText(fontCfg, "•")
@@ -679,30 +731,30 @@ func renderHTMLAgreementBody(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, htmlBody str
 						prefix = fmt.Sprintf("%d.", idx)
 					}
 					y := pdf.GetY()
-					pdf.SetFont(fontCfg.family, "B", 10)
+					pdf.SetFont(fontCfg.family, "B", bodySize)
 					pdf.SetTextColor(colorSlate900.r, colorSlate900.g, colorSlate900.b)
-					pdf.SetXY(pageMarginL+5, y)
-					pdf.CellFormat(5.5, 5.4, prefix, "", 0, "L", false, 0, "")
-					renderBlockSegs(pageMarginL+10.5, pageContentW-10.5, 5.4, 10, "L", segs)
-					pdf.Ln(1.2)
+					pdf.SetXY(pageMarginL+4, y)
+					pdf.CellFormat(5.5, bodyLineH, prefix, "", 0, "L", false, 0, "")
+					renderBlockSegs(pageMarginL+9.5, pageContentW-9.5, bodyLineH, bodySize, "L", segs)
+					pdf.Ln(1.0)
 				}
-				pdf.Ln(1)
+				pdf.Ln(1.0)
 
 			case "blockquote":
 				var segs []textSegment
-				collectInlineHTML(fontCfg, c, false, true, false, &colorSlate600, replacements, 0, &segs)
+				collectInlineHTML(fontCfg, c, false, true, false, false, &colorSlate600, replacements, 0, &segs)
 				if plainFromSegs(segs) == "" {
 					continue
 				}
 				startY := pdf.GetY()
-				renderBlockSegs(pageMarginL+4, pageContentW-4, 5.4, 10, align, segs)
+				renderBlockSegs(pageMarginL+4, pageContentW-4, bodyLineH, bodySize, align, segs)
 				endY := pdf.GetY()
 				if endY > startY {
 					pdf.SetDrawColor(colorBorder.r, colorBorder.g, colorBorder.b)
 					pdf.SetLineWidth(0.8)
 					pdf.Line(pageMarginL+1, startY, pageMarginL+1, endY-1)
 				}
-				pdf.Ln(1.8)
+				pdf.Ln(1.6)
 
 			case "p":
 				var rawText strings.Builder
@@ -735,13 +787,27 @@ func renderHTMLAgreementBody(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, htmlBody str
 				}
 
 				var segs []textSegment
-				collectInlineHTML(fontCfg, c, false, false, false, &colorSlate800, replacements, 0, &segs)
-				if plainFromSegs(segs) == "" {
+				collectInlineHTML(fontCfg, c, false, false, false, false, &colorSlate800, replacements, 0, &segs)
+				plain := plainFromSegs(segs)
+				if plain == "" {
 					pdf.Ln(2.5)
 					continue
 				}
-				renderBlockSegs(pageMarginL, pageContentW, 5.4, 10, align, segs)
-				pdf.Ln(1.8)
+
+				// Render asterisk footnotes (* / **) in 12px (9pt) italic
+				isFootnote := strings.HasPrefix(plain, "*") && len(segs) > 0 && segs[0].italic
+				if isFootnote {
+					for idx := range segs {
+						segs[idx].italic = true
+						segs[idx].color = &colorSlate600
+					}
+					renderBlockSegs(pageMarginL, pageContentW, footnoteH, footnoteSize, align, segs)
+					pdf.Ln(1.4)
+					continue
+				}
+
+				renderBlockSegs(pageMarginL, pageContentW, bodyLineH, bodySize, align, segs)
+				pdf.Ln(1.6)
 
 			default:
 				walkBlocks(c)
@@ -753,49 +819,50 @@ func renderHTMLAgreementBody(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, htmlBody str
 }
 
 func renderSignatureBlock(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, clientName string) {
-	if pdf.GetY() > 240 {
+	if pdf.GetY() > pageBottomY-32 {
 		pdf.AddPage()
 	}
 	pdf.Ln(6)
 	y := pdf.GetY()
-	col2X := pageMarginL + 94
+	col2X := pageMarginL + 95
 
-	pdf.SetFont(fontCfg.family, "B", 10.2)
-	pdf.SetTextColor(colorSlate900.r, colorSlate900.g, colorSlate900.b)
+	pdf.SetFont(fontCfg.family, "B", 12.0)
+	pdf.SetTextColor(colorBlack.r, colorBlack.g, colorBlack.b)
 	pdf.SetXY(pageMarginL, y)
-	pdf.CellFormat(84, 5.5, "FIRST PARTY", "", 0, "L", false, 0, "")
+	pdf.CellFormat(88, 6.2, "FIRST PARTY", "", 0, "L", false, 0, "")
 	pdf.SetXY(col2X, y)
-	pdf.CellFormat(80, 5.5, "SECOND PARTY", "", 1, "L", false, 0, "")
+	pdf.CellFormat(85, 6.2, "SECOND PARTY", "", 1, "L", false, 0, "")
 
-	pdf.Ln(1.5)
+	pdf.Ln(2.0)
 	prevMargin := pdf.GetCellMargin()
 	pdf.SetCellMargin(0)
 	y = pdf.GetY()
 	pdf.SetXY(pageMarginL, y)
-	pdf.SetFont(fontCfg.family, "B", 10)
-	pdf.CellFormat(pdf.GetStringWidth("NAME: "), 5.5, "NAME: ", "", 0, "L", false, 0, "")
-	pdf.SetFont(fontCfg.family, "", 10)
-	pdf.CellFormat(70, 5.5, "SettleXpert LLP", "", 0, "L", false, 0, "")
+	pdf.SetFont(fontCfg.family, "B", 11.5)
+	pdf.CellFormat(pdf.GetStringWidth("NAME: "), 6.0, "NAME: ", "", 0, "L", false, 0, "")
+	pdf.SetFont(fontCfg.family, "", 11.5)
+	pdf.CellFormat(74, 6.0, "SettleXpert LLP", "", 0, "L", false, 0, "")
 
 	pdf.SetXY(col2X, y)
-	pdf.SetFont(fontCfg.family, "B", 10)
-	pdf.CellFormat(pdf.GetStringWidth("NAME: "), 5.5, "NAME: ", "", 0, "L", false, 0, "")
-	pdf.SetFont(fontCfg.family, "", 10)
-	pdf.CellFormat(68, 5.5, valueOrDash(cleanText(fontCfg, clientName)), "", 1, "L", false, 0, "")
+	pdf.SetFont(fontCfg.family, "B", 11.5)
+	pdf.CellFormat(pdf.GetStringWidth("NAME: "), 6.0, "NAME: ", "", 0, "L", false, 0, "")
+	pdf.SetFont(fontCfg.family, "", 11.5)
+	pdf.CellFormat(71, 6.0, valueOrDash(cleanText(fontCfg, clientName)), "", 1, "L", false, 0, "")
 	pdf.SetCellMargin(prevMargin)
 
-	pdf.Ln(5)
+	pdf.Ln(6)
 	y = pdf.GetY()
-	pdf.SetFont(fontCfg.family, "B", 10)
+	pdf.SetFont(fontCfg.family, "B", 11.5)
 	pdf.SetXY(pageMarginL, y)
-	pdf.CellFormat(84, 5.5, "Signature: ______________________", "", 0, "L", false, 0, "")
+	pdf.CellFormat(88, 6.0, "Signature: ______________________", "", 0, "L", false, 0, "")
 	pdf.SetXY(col2X, y)
-	pdf.CellFormat(80, 5.5, "Signature: ______________________", "", 1, "L", false, 0, "")
+	pdf.CellFormat(85, 6.0, "Signature: ______________________", "", 1, "L", false, 0, "")
 	pdf.Ln(3)
 }
 
 func renderClientInfoTable(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, req CreateAgreementRequest) {
-	if pdf.GetY() > 215 {
+	const tableFontSize = 10.5 // 14px (within 13.5px - 15.5px)
+	if pdf.GetY()+64 > pageBottomY {
 		pdf.AddPage()
 	}
 	col1W := 56.0
@@ -805,47 +872,54 @@ func renderClientInfoTable(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, req CreateAgre
 	pdf.SetTextColor(255, 255, 255)
 	pdf.SetDrawColor(colorBorder.r, colorBorder.g, colorBorder.b)
 	pdf.SetLineWidth(0.25)
-	pdf.SetFont(fontCfg.family, "B", 9.5)
+	pdf.SetFont(fontCfg.family, "B", tableFontSize)
 	pdf.SetX(pageMarginL)
-	pdf.CellFormat(col1W, 8.6, "   Items", "1", 0, "L", true, 0, "")
-	pdf.CellFormat(col2W, 8.6, "   Details", "1", 1, "L", true, 0, "")
+	pdf.CellFormat(col1W, 9.0, "   Items", "1", 0, "L", true, 0, "")
+	pdf.CellFormat(col2W, 9.0, "   Details", "1", 1, "L", true, 0, "")
 
 	clientRows := []struct {
 		label string
 		val   string
 		bold  bool
+		mono  bool
 	}{
-		{"Name", valueOrDash(cleanText(fontCfg, req.Personal.FullName)), true},
-		{"PAN Number", valueOrDash(strings.ToUpper(req.Personal.PANNumber)), true},
-		{"Date of Birth", formatPDFDate(req.Personal.DOB), false},
-		{"Phone Number", valueOrDash(req.Personal.Phone), false},
-		{"Email", valueOrDash(req.Personal.Email), false},
-		{"Start Date", formatTimePtrPDF(req.Agreement.StartDate), false},
+		{"Name", valueOrDash(cleanText(fontCfg, req.Personal.FullName)), true, false},
+		{"PAN Number", valueOrDash(strings.ToUpper(req.Personal.PANNumber)), true, true},
+		{"Date of Birth", formatPDFDate(req.Personal.DOB), false, true},
+		{"Phone Number", valueOrDash(req.Personal.Phone), false, true},
+		{"Email", valueOrDash(req.Personal.Email), false, false},
+		{"Start Date", formatTimePtrPDF(req.Agreement.StartDate), false, true},
 	}
 
 	for _, r := range clientRows {
 		pdf.SetX(pageMarginL)
 		pdf.SetTextColor(colorSlate800.r, colorSlate800.g, colorSlate800.b)
-		pdf.SetFont(fontCfg.family, "", 9.5)
-		pdf.CellFormat(col1W, 8.2, "   "+r.label, "1", 0, "L", false, 0, "")
+		pdf.SetFont(fontCfg.family, "", tableFontSize)
+		pdf.CellFormat(col1W, 8.6, "   "+r.label, "1", 0, "L", false, 0, "")
 
 		style := ""
 		if r.bold {
 			style = "B"
 			pdf.SetTextColor(colorSlate900.r, colorSlate900.g, colorSlate900.b)
 		}
-		pdf.SetFont(fontCfg.family, style, 9.5)
-		pdf.CellFormat(col2W, 8.2, "   "+r.val, "1", 1, "L", false, 0, "")
+		if r.mono {
+			pdf.SetFont("Courier", style, tableFontSize-0.4)
+			pdf.CellFormat(col2W, 8.6, "   "+sanitizeForLatin1PDF(r.val), "1", 1, "L", false, 0, "")
+		} else {
+			pdf.SetFont(fontCfg.family, style, tableFontSize)
+			pdf.CellFormat(col2W, 8.6, "   "+r.val, "1", 1, "L", false, 0, "")
+		}
 	}
 	pdf.Ln(4)
 }
 
 func renderLendersTable(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, req CreateAgreementRequest) {
-	if pdf.GetY() > 235 {
+	const tableFontSize = 10.5 // 14px
+	if pdf.GetY()+28 > pageBottomY {
 		pdf.AddPage()
 	}
-	lCol1 := 64.0
-	lCol2 := 60.0
+	lCol1 := 66.0
+	lCol2 := 62.0
 	lCol3 := pageContentW - lCol1 - lCol2
 
 	drawHeader := func() {
@@ -853,11 +927,11 @@ func renderLendersTable(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, req CreateAgreeme
 		pdf.SetTextColor(255, 255, 255)
 		pdf.SetDrawColor(colorBorder.r, colorBorder.g, colorBorder.b)
 		pdf.SetLineWidth(0.25)
-		pdf.SetFont(fontCfg.family, "B", 9.5)
+		pdf.SetFont(fontCfg.family, "B", tableFontSize)
 		pdf.SetX(pageMarginL)
-		pdf.CellFormat(lCol1, 8.6, "   Lender Name*", "1", 0, "L", true, 0, "")
-		pdf.CellFormat(lCol2, 8.6, "   Loan Type (PL/CC)", "1", 0, "L", true, 0, "")
-		pdf.CellFormat(lCol3, 8.6, "Loan Amt (Balance)   ", "1", 1, "R", true, 0, "")
+		pdf.CellFormat(lCol1, 9.0, "   Lender Name*", "1", 0, "L", true, 0, "")
+		pdf.CellFormat(lCol2, 9.0, "   Loan Type (PL/CC)", "1", 0, "L", true, 0, "")
+		pdf.CellFormat(lCol3, 9.0, "Loan Amt (Balance)   ", "1", 1, "R", true, 0, "")
 	}
 	drawHeader()
 
@@ -865,38 +939,44 @@ func renderLendersTable(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, req CreateAgreeme
 	if len(req.Lenders) == 0 {
 		pdf.SetX(pageMarginL)
 		pdf.SetTextColor(colorSlate500.r, colorSlate500.g, colorSlate500.b)
-		pdf.SetFont(fontCfg.family, "I", 9.5)
-		pdf.CellFormat(pageContentW, 8.6, "No lenders selected", "1", 1, "C", false, 0, "")
+		pdf.SetFont(fontCfg.family, "I", tableFontSize)
+		pdf.CellFormat(pageContentW, 8.8, "No lenders selected", "1", 1, "C", false, 0, "")
 	} else {
 		for _, l := range req.Lenders {
-			if pdf.GetY()+8.4 > 276 {
+			if pdf.GetY()+8.8 > pageBottomY {
 				pdf.AddPage()
 				drawHeader()
 			}
 			pdf.SetX(pageMarginL)
 			pdf.SetDrawColor(colorBorder.r, colorBorder.g, colorBorder.b)
 			pdf.SetTextColor(colorSlate800.r, colorSlate800.g, colorSlate800.b)
-			pdf.SetFont(fontCfg.family, "", 9.5)
-			pdf.CellFormat(lCol1, 8.2, "   "+valueOrDash(cleanText(fontCfg, l.LenderName)), "1", 0, "L", false, 0, "")
-			pdf.CellFormat(lCol2, 8.2, "   "+valueOrDash(cleanText(fontCfg, l.LoanType)), "1", 0, "L", false, 0, "")
+			pdf.SetFont(fontCfg.family, "", tableFontSize)
+			pdf.CellFormat(lCol1, 8.6, "   "+valueOrDash(cleanText(fontCfg, l.LenderName)), "1", 0, "L", false, 0, "")
+			pdf.CellFormat(lCol2, 8.6, "   "+valueOrDash(cleanText(fontCfg, l.LoanType)), "1", 0, "L", false, 0, "")
 			pdf.SetTextColor(colorSlate900.r, colorSlate900.g, colorSlate900.b)
-			pdf.SetFont(fontCfg.family, "B", 9.5)
-			pdf.CellFormat(lCol3, 8.2, formatIndianNumber(l.OutstandingAmount)+"   ", "1", 1, "R", false, 0, "")
+			pdf.SetFont("Courier", "B", tableFontSize-0.4)
+			pdf.CellFormat(lCol3, 8.6, formatIndianNumber(l.OutstandingAmount)+"   ", "1", 1, "R", false, 0, "")
 			totalOutstanding += l.OutstandingAmount
 		}
 	}
 
+	if pdf.GetY()+9.0 > pageBottomY {
+		pdf.AddPage()
+		drawHeader()
+	}
 	pdf.SetX(pageMarginL)
 	pdf.SetFillColor(colorRowTint.r, colorRowTint.g, colorRowTint.b)
 	pdf.SetTextColor(colorSlate900.r, colorSlate900.g, colorSlate900.b)
-	pdf.SetFont(fontCfg.family, "B", 9.5)
-	pdf.CellFormat(lCol1+lCol2, 8.6, "Total", "1", 0, "C", true, 0, "")
+	pdf.SetFont(fontCfg.family, "B", tableFontSize)
+	pdf.CellFormat(lCol1+lCol2, 9.0, "Total", "1", 0, "C", true, 0, "")
 	pdf.SetTextColor(colorGreen700.r, colorGreen700.g, colorGreen700.b)
-	pdf.CellFormat(lCol3, 8.6, formatIndianNumber(totalOutstanding)+"   ", "1", 1, "R", true, 0, "")
+	pdf.SetFont("Courier", "B", tableFontSize-0.4)
+	pdf.CellFormat(lCol3, 9.0, formatIndianNumber(totalOutstanding)+"   ", "1", 1, "R", true, 0, "")
 	pdf.Ln(3)
 }
 
 func renderFeeScheduleTable(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, req CreateAgreementRequest) {
+	const tableFontSize = 10.5 // 14px
 	months := 1
 	if req.Agreement.Duration > 0 && req.Agreement.Duration <= 60 {
 		months = req.Agreement.Duration
@@ -907,27 +987,27 @@ func renderFeeScheduleTable(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, req CreateAgr
 		baseDate = req.Agreement.StartDate.Local()
 	}
 
-	c1, c2, c3 := 44.0, 68.0, pageContentW-112.0
+	c1, c2, c3 := 44.0, 72.0, pageContentW-116.0
 	drawScheduleHeader := func() {
 		pdf.SetX(pageMarginL)
 		pdf.SetFillColor(colorSlateHdr.r, colorSlateHdr.g, colorSlateHdr.b)
 		pdf.SetDrawColor(colorBorder.r, colorBorder.g, colorBorder.b)
 		pdf.SetLineWidth(0.25)
 		pdf.SetTextColor(colorSlate900.r, colorSlate900.g, colorSlate900.b)
-		pdf.SetFont(fontCfg.family, "B", 9.5)
-		pdf.CellFormat(c1, 8.8, "Month", "1", 0, "C", true, 0, "")
-		pdf.CellFormat(c2, 8.8, "Consultancy Fees", "1", 0, "C", true, 0, "")
-		pdf.CellFormat(c3, 8.8, "Due Date", "1", 1, "C", true, 0, "")
+		pdf.SetFont(fontCfg.family, "B", tableFontSize)
+		pdf.CellFormat(c1, 9.0, "Month", "1", 0, "C", true, 0, "")
+		pdf.CellFormat(c2, 9.0, "Consultancy Fees", "1", 0, "C", true, 0, "")
+		pdf.CellFormat(c3, 9.0, "Due Date", "1", 1, "C", true, 0, "")
 	}
 
-	if pdf.GetY()+18 > 276 {
+	if pdf.GetY()+18 > pageBottomY {
 		pdf.AddPage()
 	}
 	drawScheduleHeader()
 
 	feeStr := "Rs. " + formatIndianNumber(req.Agreement.ConsultingFees)
 	for i := 0; i < months; i++ {
-		if pdf.GetY()+8.4 > 276 {
+		if pdf.GetY()+8.8 > pageBottomY {
 			pdf.AddPage()
 			drawScheduleHeader()
 		}
@@ -935,16 +1015,50 @@ func renderFeeScheduleTable(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, req CreateAgr
 		pdf.SetX(pageMarginL)
 		pdf.SetDrawColor(colorBorder.r, colorBorder.g, colorBorder.b)
 		pdf.SetTextColor(colorSlate800.r, colorSlate800.g, colorSlate800.b)
-		pdf.SetFont(fontCfg.family, "", 9.5)
-		pdf.CellFormat(c1, 8.2, strconv.Itoa(i+1), "1", 0, "C", false, 0, "")
+		pdf.SetFont("Courier", "", tableFontSize-0.4)
+		pdf.CellFormat(c1, 8.6, strconv.Itoa(i+1), "1", 0, "C", false, 0, "")
 		pdf.SetTextColor(colorSlate900.r, colorSlate900.g, colorSlate900.b)
-		pdf.SetFont(fontCfg.family, "B", 9.5)
-		pdf.CellFormat(c2, 8.2, feeStr, "1", 0, "C", false, 0, "")
+		pdf.SetFont("Courier", "B", tableFontSize-0.4)
+		pdf.CellFormat(c2, 8.6, feeStr, "1", 0, "C", false, 0, "")
 		pdf.SetTextColor(colorSlate800.r, colorSlate800.g, colorSlate800.b)
-		pdf.SetFont(fontCfg.family, "", 9.5)
-		pdf.CellFormat(c3, 8.2, due, "1", 1, "C", false, 0, "")
+		pdf.SetFont("Courier", "", tableFontSize-0.4)
+		pdf.CellFormat(c3, 8.6, due, "1", 1, "C", false, 0, "")
 	}
 	pdf.Ln(3)
+}
+
+func expandMonospaceTokens(segs []textSegment) []textSegment {
+	out := make([]textSegment, 0, len(segs))
+	for _, seg := range segs {
+		if seg.mono || seg.text == "" || seg.text == "\n" {
+			out = append(out, seg)
+			continue
+		}
+		matches := monoTokenRe.FindAllStringIndex(seg.text, -1)
+		if len(matches) == 0 {
+			out = append(out, seg)
+			continue
+		}
+		pos := 0
+		for _, m := range matches {
+			if m[0] > pos {
+				part := seg
+				part.text = seg.text[pos:m[0]]
+				out = append(out, part)
+			}
+			monoPart := seg
+			monoPart.text = seg.text[m[0]:m[1]]
+			monoPart.mono = true
+			out = append(out, monoPart)
+			pos = m[1]
+		}
+		if pos < len(seg.text) {
+			part := seg
+			part.text = seg.text[pos:]
+			out = append(out, part)
+		}
+	}
+	return out
 }
 
 func renderRichWrappedTextAligned(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, x, maxW, lineH, fontSize float64, align string, segs []textSegment) {
@@ -953,12 +1067,14 @@ func renderRichWrappedTextAligned(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, x, maxW
 		bold      bool
 		italic    bool
 		underline bool
+		mono      bool
 		color     rgbColor
 		space     bool
 	}
 
+	expanded := expandMonospaceTokens(segs)
 	var tokens []wordToken
-	for _, seg := range segs {
+	for _, seg := range expanded {
 		c := colorSlate800
 		if seg.color != nil {
 			c = *seg.color
@@ -975,6 +1091,7 @@ func renderRichWrappedTextAligned(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, x, maxW
 					bold:      seg.bold,
 					italic:    seg.italic,
 					underline: seg.underline,
+					mono:      seg.mono,
 					color:     c,
 					space:     true,
 				})
@@ -987,6 +1104,7 @@ func renderRichWrappedTextAligned(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, x, maxW
 					bold:      seg.bold,
 					italic:    seg.italic,
 					underline: seg.underline,
+					mono:      seg.mono,
 					color:     c,
 					space:     true,
 				})
@@ -1002,6 +1120,7 @@ func renderRichWrappedTextAligned(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, x, maxW
 				bold:      seg.bold,
 				italic:    seg.italic,
 				underline: seg.underline,
+				mono:      seg.mono,
 				color:     c,
 			})
 			i = j
@@ -1022,16 +1141,24 @@ func renderRichWrappedTextAligned(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, x, maxW
 		return style
 	}
 
+	tokenFont := func(t wordToken) (string, float64, string) {
+		if t.mono {
+			return "Courier", fontSize - 0.5, sanitizeForLatin1PDF(t.text)
+		}
+		return fontCfg.family, fontSize, t.text
+	}
+
 	measureToken := func(t wordToken) float64 {
-		pdf.SetFont(fontCfg.family, fontStyle(t), fontSize)
-		return pdf.GetStringWidth(t.text)
+		fam, sz, txt := tokenFont(t)
+		pdf.SetFont(fam, fontStyle(t), sz)
+		return pdf.GetStringWidth(txt)
 	}
 
 	drawLine := func(line []wordToken, isLast bool) {
 		for len(line) > 0 && line[len(line)-1].space {
 			line = line[:len(line)-1]
 		}
-		if pdf.GetY()+lineH > 276 {
+		if pdf.GetY()+lineH > pageBottomY {
 			pdf.AddPage()
 		}
 		prevMargin := pdf.GetCellMargin()
@@ -1068,13 +1195,14 @@ func renderRichWrappedTextAligned(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, x, maxW
 
 		pdf.SetX(startX)
 		for idx, t := range line {
-			pdf.SetFont(fontCfg.family, fontStyle(t), fontSize)
+			fam, sz, txt := tokenFont(t)
+			pdf.SetFont(fam, fontStyle(t), sz)
 			pdf.SetTextColor(t.color.r, t.color.g, t.color.b)
 			w := widths[idx]
 			if t.space && extraPerSpace > 0 {
 				w += extraPerSpace
 			}
-			pdf.CellFormat(w, lineH, t.text, "", 0, "L", false, 0, "")
+			pdf.CellFormat(w, lineH, txt, "", 0, "L", false, 0, "")
 		}
 		pdf.SetCellMargin(prevMargin)
 		pdf.Ln(lineH)
