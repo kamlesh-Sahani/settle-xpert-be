@@ -10,9 +10,11 @@ import (
 
 	"lead-crm/backend/database"
 	"lead-crm/backend/internal/lead/models"
+	"lead-crm/backend/utils"
 
 	"github.com/gin-gonic/gin"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 )
@@ -96,6 +98,20 @@ func hasLeadPermission(c *gin.Context, required string) bool {
 	perms, _ := c.Get("permissions")
 	permList, _ := perms.([]string)
 	return slices.Contains(permList, required)
+}
+
+func getAuthEmployeeObjectID(c *gin.Context) (primitive.ObjectID, bool) {
+	if val, exists := c.Get("emp_obj_id"); exists {
+		if oid, ok := val.(primitive.ObjectID); ok && !oid.IsZero() {
+			return oid, true
+		}
+	}
+	if emp, ok := utils.GetAuthEmployee(c); ok && emp != nil {
+		if oid, err := primitive.ObjectIDFromHex(strings.TrimSpace(emp.EmployeeID)); err == nil && !oid.IsZero() {
+			return oid, true
+		}
+	}
+	return primitive.NilObjectID, false
 }
 
 // reserveSequenceRange atomically allocates `count` sequential IDs from `counters`,

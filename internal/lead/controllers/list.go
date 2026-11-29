@@ -11,6 +11,7 @@ import (
 	"lead-crm/backend/internal/lead/models"
 
 	"github.com/gin-gonic/gin"
+	"github.com/kamlesh-Sahani/go-commons/response"
 	"github.com/kamlesh-Sahani/go-commons/table"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
@@ -48,9 +49,17 @@ var allowedLeadFilterFields = map[string]bool{
 func List(c *gin.Context) {
 	canAssign := hasLeadPermission(c, "lead:assign")
 
+	var assignedEmployeeID primitive.ObjectID
 	var employeeNames map[string]string
 	if canAssign {
 		employeeNames = FetchEmployeeNameMap(c.Request.Context())
+	} else {
+		empID, ok := getAuthEmployeeObjectID(c)
+		if !ok {
+			response.Unauthorized(c, "You are not authorized")
+			return
+		}
+		assignedEmployeeID = empID
 	}
 
 	projection := bson.M{
@@ -139,7 +148,7 @@ func List(c *gin.Context) {
 		Projection:  projection,
 		Columns:     columns,
 		TransformQuery: func(filter bson.M) bson.M {
-			return sanitizeLeadFilter(filter, canAssign)
+			return sanitizeLeadFilter(filter, canAssign, assignedEmployeeID)
 		},
 		CursorExtractor: func(l models.Lead, sortField string) (string, any) {
 			return l.ID.Hex(), extractLeadSortValue(l, sortField)
@@ -296,8 +305,11 @@ func FetchEmployeeNameMap(ctx context.Context) map[string]string {
 	return names
 }
 
-func sanitizeLeadFilter(filter bson.M, canAssign bool) bson.M {
+func sanitizeLeadFilter(filter bson.M, canAssign bool, assignedEmployeeID primitive.ObjectID) bson.M {
 	cleaned := cleanFilterClause(filter, canAssign)
+	if !canAssign && !assignedEmployeeID.IsZero() {
+		cleaned["assigned_to"] = assignedEmployeeID
+	}
 	cleaned["deleted_at"] = bson.M{"$exists": false}
 	return cleaned
 }
