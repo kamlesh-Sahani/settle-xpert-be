@@ -24,7 +24,7 @@ func TestSanitizeLeadFilter_WithoutAssignPermissionScopesToEmployee(t *testing.T
 		},
 	}
 
-	got := sanitizeLeadFilter(rawFilter, false, currentEmpID)
+	got := sanitizeLeadFilter(rawFilter, false, currentEmpID, nil)
 
 	if got["assigned_to"] != currentEmpID {
 		t.Fatalf("expected assigned_to %v, got %v", currentEmpID, got["assigned_to"])
@@ -44,14 +44,32 @@ func TestSanitizeLeadFilter_WithoutAssignPermissionScopesToEmployee(t *testing.T
 func TestSanitizeLeadFilter_WithAssignPermissionAllowsAllAndAssignedFilter(t *testing.T) {
 	targetEmpID := primitive.NewObjectID()
 
-	gotAll := sanitizeLeadFilter(bson.M{"status": "NEW"}, true, primitive.NilObjectID)
+	gotAll := sanitizeLeadFilter(bson.M{"status": "NEW"}, true, primitive.NilObjectID, nil)
 	if _, exists := gotAll["assigned_to"]; exists {
 		t.Fatalf("did not expect assigned_to filter when not requested by user with assign permission")
 	}
 
-	gotFiltered := sanitizeLeadFilter(bson.M{"assigned_to": targetEmpID.Hex()}, true, primitive.NilObjectID)
+	gotFiltered := sanitizeLeadFilter(bson.M{"assigned_to": targetEmpID.Hex()}, true, primitive.NilObjectID, nil)
 	if gotFiltered["assigned_to"] != targetEmpID {
 		t.Fatalf("expected assigned_to coerced to %v, got %v", targetEmpID, gotFiltered["assigned_to"])
+	}
+
+	empNames := map[string]string{
+		targetEmpID.Hex(): "Kamlesh Sahani",
+	}
+	gotRegex := sanitizeLeadFilter(
+		bson.M{"assigned_to": primitive.Regex{Pattern: "kamlesh", Options: "i"}},
+		true,
+		primitive.NilObjectID,
+		empNames,
+	)
+	inClause, ok := gotRegex["assigned_to"].(bson.M)
+	if !ok {
+		t.Fatalf("expected bson.M $in clause for regex assigned_to, got %T", gotRegex["assigned_to"])
+	}
+	inSlice, ok := inClause["$in"].([]any)
+	if !ok || len(inSlice) != 1 || inSlice[0] != targetEmpID {
+		t.Fatalf("expected $in [%v], got %v", targetEmpID, inClause["$in"])
 	}
 }
 

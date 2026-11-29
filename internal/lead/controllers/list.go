@@ -3,6 +3,7 @@ package controllers
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -148,7 +149,7 @@ func List(c *gin.Context) {
 		Projection:  projection,
 		Columns:     columns,
 		TransformQuery: func(filter bson.M) bson.M {
-			return sanitizeLeadFilter(filter, canAssign, assignedEmployeeID)
+			return sanitizeLeadFilter(filter, canAssign, assignedEmployeeID, employeeNames)
 		},
 		CursorExtractor: func(l models.Lead, sortField string) (string, any) {
 			return l.ID.Hex(), extractLeadSortValue(l, sortField)
@@ -305,8 +306,8 @@ func FetchEmployeeNameMap(ctx context.Context) map[string]string {
 	return names
 }
 
-func sanitizeLeadFilter(filter bson.M, canAssign bool, assignedEmployeeID primitive.ObjectID) bson.M {
-	cleaned := cleanFilterClause(filter, canAssign)
+func sanitizeLeadFilter(filter bson.M, canAssign bool, assignedEmployeeID primitive.ObjectID, employeeNames map[string]string) bson.M {
+	cleaned := cleanFilterClause(filter, canAssign, employeeNames)
 	if !canAssign && !assignedEmployeeID.IsZero() {
 		cleaned["assigned_to"] = assignedEmployeeID
 	}
@@ -314,7 +315,7 @@ func sanitizeLeadFilter(filter bson.M, canAssign bool, assignedEmployeeID primit
 	return cleaned
 }
 
-func cleanFilterClause(clause bson.M, canAssign bool) bson.M {
+func cleanFilterClause(clause bson.M, canAssign bool, employeeNames map[string]string) bson.M {
 	out := bson.M{}
 	for k, v := range clause {
 		if k == "$and" || k == "$or" {
@@ -324,7 +325,7 @@ func cleanFilterClause(clause bson.M, canAssign bool) bson.M {
 					if len(kept) >= maxFilterClauses {
 						break
 					}
-					if cleanedSub := cleanFilterClause(sub, canAssign); len(cleanedSub) > 0 {
+					if cleanedSub := cleanFilterClause(sub, canAssign, employeeNames); len(cleanedSub) > 0 {
 						kept = append(kept, cleanedSub)
 					}
 				}
@@ -346,7 +347,7 @@ func cleanFilterClause(clause bson.M, canAssign bool) bson.M {
 		}
 		v = capFilterSlice(v)
 		if k == "assigned_to" {
-			out[k] = coerceObjectIDFilter(v)
+			out[k] = resolveAssignedToFilter(v, employeeNames)
 			continue
 		}
 		out[k] = v
@@ -368,6 +369,32 @@ func capFilterSlice(val any) any {
 		out[op] = opVal
 	}
 	return out
+}
+
+func resolveAssignedToFilter(val any, employeeNames map[string]string) any {
+	if rx, ok := val.(primitive.Regex); ok {
+		pattern := rx.Pattern
+		if strings.Contains(rx.Options, "i") {
+			pattern = "(?i)" + pattern
+		}
+		re, err := regexp.Compile(pattern)
+		if err != nil {
+			return bson.M{"$in": []any{}}
+		}
+		matched := make([]any, 0)
+		for idHex, name := range employeeNames {
+			if re.MatchString(name) {
+				if oid, err := primitive.ObjectIDFromHex(idHex); err == nil {
+					matched = append(matched, oid)
+				}
+			}
+		}
+		if re.MatchString("Unassigned") {
+			matched = append(matched, nil)
+		}
+		return bson.M{"$in": matched}
+	}
+	return coerceObjectIDFilter(val)
 }
 
 func coerceObjectIDFilter(val any) any {
