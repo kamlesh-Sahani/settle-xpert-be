@@ -19,11 +19,12 @@ import (
 )
 
 type UpdateAgreementTemplateRequest struct {
+	Header *string `json:"header"`
 	Body   *string `json:"body"`
 	Footer *string `json:"footer"`
 }
 
-// GetTemplate returns the stored agreement body and footer templates, seeding defaults on first access.
+// GetTemplate returns the stored agreement header, body, and footer templates.
 func GetTemplate(c *gin.Context) {
 	col := database.GetCollection(models.AgreementTemplateCollection)
 	if col == nil {
@@ -38,6 +39,7 @@ func GetTemplate(c *gin.Context) {
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
 			response.Success(c, "Agreement template fetched successfully", gin.H{
+				"header": "",
 				"body":   "",
 				"footer": "",
 			})
@@ -49,12 +51,13 @@ func GetTemplate(c *gin.Context) {
 	}
 
 	response.Success(c, "Agreement template fetched successfully", gin.H{
+		"header": tpl.Header,
 		"body":   tpl.Body,
 		"footer": tpl.Footer,
 	})
 }
 
-// UpdateTemplate updates the agreement body, footer, or both in the database.
+// UpdateTemplate updates the agreement header, body, footer, or any combination in the database.
 func UpdateTemplate(c *gin.Context) {
 	emp, ok := utils.GetAuthEmployee(c)
 	if !ok || emp == nil {
@@ -72,8 +75,8 @@ func UpdateTemplate(c *gin.Context) {
 		response.BadRequest(c, "Invalid request payload")
 		return
 	}
-	if req.Body == nil && req.Footer == nil {
-		response.BadRequest(c, "At least one of body or footer must be provided")
+	if req.Header == nil && req.Body == nil && req.Footer == nil {
+		response.BadRequest(c, "At least one of header, body, or footer must be provided")
 		return
 	}
 
@@ -85,6 +88,12 @@ func UpdateTemplate(c *gin.Context) {
 	setOnInsert := bson.M{
 		"key":       models.DefaultAgreementTemplateKey,
 		"createdAt": now,
+	}
+
+	if req.Header != nil {
+		setFields["header"] = *req.Header
+	} else {
+		setOnInsert["header"] = ""
 	}
 
 	if req.Body != nil {

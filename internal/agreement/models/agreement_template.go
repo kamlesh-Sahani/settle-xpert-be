@@ -14,6 +14,7 @@ const (
 type AgreementTemplate struct {
 	ID        primitive.ObjectID  `bson:"_id,omitempty" json:"id"`
 	Key       string              `bson:"key" json:"key"`
+	Header    string              `bson:"header" json:"header"`
 	Body      string              `bson:"body" json:"body"`
 	Footer    string              `bson:"footer" json:"footer"`
 	UpdatedBy *primitive.ObjectID `bson:"updatedBy,omitempty" json:"updatedBy,omitempty"`
