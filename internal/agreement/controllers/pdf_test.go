@@ -606,7 +606,7 @@ func TestReferencePDFStyleMatch(t *testing.T) {
 		t.Fatalf("could not find PDF /Count")
 	}
 	t.Logf("Generated reference match PDF size=%d bytes, pages=%s", len(pdfBytes), string(matches[1]))
-	if string(matches[1]) != "11" {
-		t.Fatalf("expected 11 pages, got %s", string(matches[1]))
+	if string(matches[1]) != "9" {
+		t.Fatalf("expected 9 pages, got %s", string(matches[1]))
 	}
 }

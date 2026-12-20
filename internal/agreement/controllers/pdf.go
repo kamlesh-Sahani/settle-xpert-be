@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -48,20 +49,22 @@ type rgbColor struct {
 }
 
 var (
-	colorBlack       = rgbColor{0, 0, 0}
-	colorSlate950    = rgbColor{2, 6, 23}
-	colorSlate900    = rgbColor{15, 23, 42}
-	colorSlate800    = rgbColor{30, 41, 59}
-	colorSlate600    = rgbColor{71, 85, 105}
-	colorSlate500    = rgbColor{100, 116, 139}
-	colorSlate400    = rgbColor{148, 163, 184}
-	colorGreenHdr    = rgbColor{53, 122, 87}
-	colorGreen700    = rgbColor{21, 128, 61}
-	colorEmerald700  = rgbColor{4, 120, 87}
-	colorEmerald800  = rgbColor{6, 95, 70}
-	colorBorder      = rgbColor{203, 213, 225}
-	colorRowTint     = rgbColor{248, 250, 252}
-	colorSlateHdr    = rgbColor{241, 245, 249}
+	colorBlack      = rgbColor{0, 0, 0}
+	colorSlate950   = rgbColor{2, 6, 23}
+	colorSlate900   = rgbColor{15, 23, 42}
+	colorSlate800   = rgbColor{30, 41, 59}
+	colorSlate600   = rgbColor{71, 85, 105}
+	colorSlate500   = rgbColor{100, 116, 139}
+	colorSlate400   = rgbColor{148, 163, 184}
+	colorGreenHdr   = rgbColor{53, 122, 87}
+	colorNavyHdr    = rgbColor{27, 54, 93}
+	colorWhite      = rgbColor{255, 255, 255}
+	colorGreen700   = rgbColor{21, 128, 61}
+	colorEmerald700 = rgbColor{4, 120, 87}
+	colorEmerald800 = rgbColor{6, 95, 70}
+	colorBorder     = rgbColor{203, 213, 225}
+	colorRowTint    = rgbColor{248, 250, 252}
+	colorSlateHdr   = rgbColor{241, 245, 249}
 )
 
 type textSegment struct {
@@ -249,8 +252,9 @@ func GeneratePDF(c *gin.Context) {
 	}
 
 	req := CreateAgreementRequest{
-		LeadID:  leadObjID.Hex(),
-		Lenders: lenders,
+		ClientSignature: existing.Agreement.ClientSignature,
+		LeadID:          leadObjID.Hex(),
+		Lenders:         lenders,
 		Personal: AgreementPersonalInput{
 			FullName:    existing.Personal.FullName,
 			PANNumber:   existing.Personal.PANNumber,
@@ -262,7 +266,7 @@ func GeneratePDF(c *gin.Context) {
 		Agreement: agreementDetails,
 	}
 
-	buf, err := buildAgreementPDFBytes(tpl.Header, tpl.Body, tpl.Footer, req, preparedBy)
+	buf, err := buildAgreementPDFBytes(tpl.Header, bodyWithSignatures(tpl.Body, tpl.Signature, req.ClientSignature), tpl.Footer, req, preparedBy)
 	if err != nil {
 		log.Printf("[ERROR] [AgreementPDF] PDF render failed: %v", err)
 		response.InternalServerError(c, "Failed to generate PDF")
@@ -405,13 +409,13 @@ func renderHTMLAgreementBody(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, htmlBody str
 		defaultAlign:     "L",
 		defaultColor:     colorSlate950,
 		headingColor:     colorSlate950,
-		bodySize:         12.35,
-		bodyLineH:        7.05,
-		hSizes:           [6]float64{13.85, 13.85, 13.1, 12.35, 11.8, 11.2},
-		hLineHs:          [6]float64{6.8, 6.8, 6.3, 5.9, 5.6, 5.2},
-		blockGap:         1.85,
-		headingTopGap:    2.0,
-		headingBottomGap: 1.4,
+		bodySize:         10.5,
+		bodyLineH:        5.5,
+		hSizes:           [6]float64{14.0, 11.8, 10.8, 10.4, 10.0, 9.5},
+		hLineHs:          [6]float64{6.4, 5.8, 5.4, 5.2, 5.0, 4.8},
+		blockGap:         1.4,
+		headingTopGap:    2.2,
+		headingBottomGap: 1.2,
 		allowPageBreak:   true,
 		maxY:             bottomY,
 		enableBlocks:     true,
@@ -696,6 +700,33 @@ func parseBorderShorthand(raw string) (widthMM float64, color rgbColor, ok bool)
 	return widthMM, color, true
 }
 
+func registerInlineDataImage(pdf *fpdf.Fpdf, src string) (imgKey, imgType string, ok bool) {
+	commaIdx := strings.Index(src, ",")
+	if commaIdx == -1 {
+		return "", "", false
+	}
+	meta := strings.ToLower(src[:commaIdx])
+	payload := src[commaIdx+1:]
+	rawBytes, err := base64.StdEncoding.DecodeString(payload)
+	if err != nil {
+		return "", "", false
+	}
+	imgType = "PNG"
+	if strings.Contains(meta, "jpeg") || strings.Contains(meta, "jpg") {
+		imgType = "JPG"
+	}
+	sum := sha256.Sum256(rawBytes)
+	imgKey = fmt.Sprintf("inline-%x", sum[:16])
+	if pdf.GetImageInfo(imgKey) == nil {
+		pdf.RegisterImageOptionsReader(imgKey, fpdf.ImageOptions{ImageType: imgType}, bytes.NewReader(rawBytes))
+		if !pdf.Ok() {
+			pdf.ClearError()
+			return "", "", false
+		}
+	}
+	return imgKey, imgType, true
+}
+
 func renderHTMLImage(pdf *fpdf.Fpdf, imgNode *xhtml.Node, x, y, maxW float64) (float64, bool) {
 	src := getAttr(imgNode, "src")
 	if src == "" {
@@ -719,27 +750,10 @@ func renderHTMLImage(pdf *fpdf.Fpdf, imgNode *xhtml.Node, x, y, maxW float64) (f
 
 	var imgKey, imgType string
 	if strings.HasPrefix(src, "data:image/") {
-		commaIdx := strings.Index(src, ",")
-		if commaIdx == -1 {
+		var ok bool
+		imgKey, imgType, ok = registerInlineDataImage(pdf, src)
+		if !ok {
 			return 0, false
-		}
-		meta := strings.ToLower(src[:commaIdx])
-		payload := src[commaIdx+1:]
-		rawBytes, err := base64.StdEncoding.DecodeString(payload)
-		if err != nil {
-			return 0, false
-		}
-		imgType = "PNG"
-		if strings.Contains(meta, "jpeg") || strings.Contains(meta, "jpg") {
-			imgType = "JPG"
-		}
-		imgKey = fmt.Sprintf("inline-%x", len(rawBytes))
-		if pdf.GetImageInfo(imgKey) == nil {
-			pdf.RegisterImageOptionsReader(imgKey, fpdf.ImageOptions{ImageType: imgType}, bytes.NewReader(rawBytes))
-			if !pdf.Ok() {
-				pdf.ClearError()
-				return 0, false
-			}
 		}
 	} else {
 		cleanSrc := strings.TrimPrefix(src, "/")
@@ -1069,15 +1083,32 @@ func renderHTMLContent(pdf *fpdf.Fpdf, cfg htmlRenderConfig, rawHTML string) {
 					continue
 				}
 				var segs []textSegment
-				collectInlineHTML(cfg.fontCfg, cfg.replacer, c, false, false, false, false, false, 0, &cfg.defaultColor, &segs)
-				if plainFromSegs(segs) == "" {
+				flushPText := func() {
+					if plainFromSegs(segs) != "" {
+						renderRichWrappedTextAligned(pdf, cfg.fontCfg, pageMarginL+listIndent, pageContentW-listIndent, lineHForSegs(segs, cfg.bodySize, cfg.bodyLineH), cfg.bodySize, align, cfg.allowPageBreak, cfg.maxY, segs)
+						segs = nil
+					}
+				}
+				hadImg := false
+				for ch := c.FirstChild; ch != nil; ch = ch.NextSibling {
+					if ch.Type == xhtml.ElementNode && strings.EqualFold(ch.Data, "img") {
+						flushPText()
+						hadImg = true
+						if h, ok := renderHTMLImage(pdf, ch, pageMarginL+listIndent, pdf.GetY(), pageContentW-listIndent); ok {
+							pdf.SetXY(pageMarginL, pdf.GetY()+h+1.0)
+						}
+						continue
+					}
+					collectInlineHTML(cfg.fontCfg, cfg.replacer, ch, false, false, false, false, false, 0, &cfg.defaultColor, &segs)
+				}
+				if !hadImg && plainFromSegs(segs) == "" {
 					if cfg.allowPageBreak || pdf.GetY()+2.5 <= cfg.maxY {
 						pdf.Ln(2.5)
 					}
 					c = c.NextSibling
 					continue
 				}
-				renderRichWrappedTextAligned(pdf, cfg.fontCfg, pageMarginL+listIndent, pageContentW-listIndent, lineHForSegs(segs, cfg.bodySize, cfg.bodyLineH), cfg.bodySize, align, cfg.allowPageBreak, cfg.maxY, segs)
+				flushPText()
 				pdf.Ln(cfg.blockGap)
 
 			default:
@@ -1270,18 +1301,17 @@ func renderGenericHTMLTable(pdf *fpdf.Fpdf, cfg htmlRenderConfig, tableNode *xht
 	}
 
 	padX := 3.0
-	padY := 1.8
+	padY := 3.2
 	if borderless {
 		padX = 0.0
 		padY = 0.3
 	}
 
-	for _, row := range rows {
-		// Measure each cell height by rendering-dry-run or estimating wrapped height
-		startY := pdf.GetY()
+	rowCellHeights := make([][]float64, len(rows))
+	rowMaxHeights := make([]float64, len(rows))
+	totalTableH := 0.0
+	for rIdx, row := range rows {
 		maxRowH := 6.0
-
-		// Measure height per cell
 		cellHeights := make([]float64, len(row))
 		for i, cell := range row {
 			w := widths[i] - 2*padX
@@ -1291,7 +1321,6 @@ func renderGenericHTMLTable(pdf *fpdf.Fpdf, cfg htmlRenderConfig, tableNode *xht
 			h := 0.0
 			for _, blk := range cell.blocks {
 				if blk.isImg {
-					// Estimate image height via Info after temp registration or default
 					if imgH, ok := measureHTMLImageHeight(pdf, blk.imgNode, w); ok {
 						h += imgH + 1.0
 					}
@@ -1309,6 +1338,18 @@ func renderGenericHTMLTable(pdf *fpdf.Fpdf, cfg htmlRenderConfig, tableNode *xht
 				maxRowH = h + 2*padY
 			}
 		}
+		rowCellHeights[rIdx] = cellHeights
+		rowMaxHeights[rIdx] = maxRowH
+		totalTableH += maxRowH
+	}
+	if !borderless && cfg.allowPageBreak && len(rows) <= 4 && pdf.GetY()+totalTableH > cfg.maxY && totalTableH <= cfg.maxY-pageMarginT {
+		pdf.AddPage()
+	}
+
+	for rIdx, row := range rows {
+		startY := pdf.GetY()
+		cellHeights := rowCellHeights[rIdx]
+		maxRowH := rowMaxHeights[rIdx]
 
 		if cfg.allowPageBreak && startY+maxRowH > cfg.maxY {
 			pdf.AddPage()
@@ -1321,10 +1362,10 @@ func renderGenericHTMLTable(pdf *fpdf.Fpdf, cfg htmlRenderConfig, tableNode *xht
 		for i := 0; i < maxCols; i++ {
 			w := widths[i]
 			if !borderless {
-				pdf.SetDrawColor(colorBorder.r, colorBorder.g, colorBorder.b)
+				pdf.SetDrawColor(colorSlate600.r, colorSlate600.g, colorSlate600.b)
 				pdf.SetLineWidth(0.25)
 				if i < len(row) && row[i].bold {
-					pdf.SetFillColor(colorSlateHdr.r, colorSlateHdr.g, colorSlateHdr.b)
+					pdf.SetFillColor(colorNavyHdr.r, colorNavyHdr.g, colorNavyHdr.b)
 					pdf.Rect(x, startY, w, maxRowH, "FD")
 				} else {
 					pdf.Rect(x, startY, w, maxRowH, "D")
@@ -1360,7 +1401,16 @@ func renderGenericHTMLTable(pdf *fpdf.Fpdf, cfg htmlRenderConfig, tableNode *xht
 						if len(blk.segs) > 0 && blk.segs[0].fontSize > 0 {
 							blkLineH = math.Max(blk.segs[0].fontSize*0.42, 3.6)
 						}
-						renderRichWrappedTextAligned(pdf, cfg.fontCfg, x+padX, w-2*padX, blkLineH, tableFontSize, blk.align, false, startY+maxRowH+2.0, blk.segs)
+						segs := blk.segs
+						if !borderless && cell.bold {
+							segs = make([]textSegment, len(blk.segs))
+							copy(segs, blk.segs)
+							for si := range segs {
+								c := colorWhite
+								segs[si].color = &c
+							}
+						}
+						renderRichWrappedTextAligned(pdf, cfg.fontCfg, x+padX, w-2*padX, blkLineH, tableFontSize, blk.align, false, startY+maxRowH+2.0, segs)
 					}
 				}
 			}
@@ -1404,26 +1454,34 @@ func measureHTMLImageHeight(pdf *fpdf.Fpdf, imgNode *xhtml.Node, maxW float64) (
 		return 0, false
 	}
 	targetW, _ := getImageTargetWidthMM(imgNode, maxW)
-	cleanSrc := strings.TrimPrefix(src, "/")
-	if cleanSrc == "logo.png" || strings.HasSuffix(cleanSrc, "settlexpert-logo.png") {
-		cleanSrc = "settlexpert-logo.png"
-	}
-	imgType := "PNG"
-	if strings.HasSuffix(strings.ToLower(cleanSrc), ".jpg") || strings.HasSuffix(strings.ToLower(cleanSrc), ".jpeg") {
-		imgType = "JPG"
-	}
 	var key string
-	if diskPath := resolveAssetPath(cleanSrc); diskPath != "" {
-		key = diskPath
-		if pdf.GetImageInfo(key) == nil {
-			if raw, err := os.ReadFile(diskPath); err == nil {
-				pdf.RegisterImageOptionsReader(key, fpdf.ImageOptions{ImageType: imgType}, bytes.NewReader(raw))
-			}
+	if strings.HasPrefix(src, "data:image/") {
+		var ok bool
+		key, _, ok = registerInlineDataImage(pdf, src)
+		if !ok {
+			return 0, false
 		}
-	} else if assetBytes, err := assets.Files.ReadFile(cleanSrc); err == nil {
-		key = cleanSrc
-		if pdf.GetImageInfo(key) == nil {
-			pdf.RegisterImageOptionsReader(key, fpdf.ImageOptions{ImageType: imgType}, bytes.NewReader(assetBytes))
+	} else {
+		cleanSrc := strings.TrimPrefix(src, "/")
+		if cleanSrc == "logo.png" || strings.HasSuffix(cleanSrc, "settlexpert-logo.png") {
+			cleanSrc = "settlexpert-logo.png"
+		}
+		imgType := "PNG"
+		if strings.HasSuffix(strings.ToLower(cleanSrc), ".jpg") || strings.HasSuffix(strings.ToLower(cleanSrc), ".jpeg") {
+			imgType = "JPG"
+		}
+		if diskPath := resolveAssetPath(cleanSrc); diskPath != "" {
+			key = diskPath
+			if pdf.GetImageInfo(key) == nil {
+				if raw, err := os.ReadFile(diskPath); err == nil {
+					pdf.RegisterImageOptionsReader(key, fpdf.ImageOptions{ImageType: imgType}, bytes.NewReader(raw))
+				}
+			}
+		} else if assetBytes, err := assets.Files.ReadFile(cleanSrc); err == nil {
+			key = cleanSrc
+			if pdf.GetImageInfo(key) == nil {
+				pdf.RegisterImageOptionsReader(key, fpdf.ImageOptions{ImageType: imgType}, bytes.NewReader(assetBytes))
+			}
 		}
 	}
 	if key != "" {
@@ -1595,7 +1653,7 @@ func renderTableRow(
 	pdf.SetCellMargin(0)
 	defer pdf.SetCellMargin(prevMargin)
 
-	pdf.SetDrawColor(colorBorder.r, colorBorder.g, colorBorder.b)
+	pdf.SetDrawColor(colorSlate600.r, colorSlate600.g, colorSlate600.b)
 	pdf.SetLineWidth(0.25)
 
 	for i, cell := range cells {
@@ -1703,7 +1761,7 @@ func renderClientInfoTable(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, req CreateAgre
 				{text: "Items", bold: true, align: "L", color: rgbColor{255, 255, 255}},
 				{text: "Details", bold: true, align: "L", color: rgbColor{255, 255, 255}},
 			},
-			7.2, 4.4, tableFontSize, &colorGreenHdr, maxY, false, nil,
+			7.2, 4.4, tableFontSize, &colorNavyHdr, maxY, false, nil,
 		)
 	}
 	drawHeader()
@@ -1756,7 +1814,7 @@ func renderLendersTable(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, req CreateAgreeme
 				{text: "Loan Type (PL/CC)", bold: true, align: "L", color: rgbColor{255, 255, 255}},
 				{text: "Loan Amt (Balance)", bold: true, align: "R", color: rgbColor{255, 255, 255}},
 			},
-			7.2, 4.4, tableFontSize, &colorGreenHdr, maxY, false, nil,
+			7.2, 4.4, tableFontSize, &colorNavyHdr, maxY, false, nil,
 		)
 	}
 	drawHeader()
@@ -1794,12 +1852,18 @@ func renderLendersTable(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, req CreateAgreeme
 		fontCfg,
 		[]float64{lCol1 + lCol2, lCol3},
 		[]tableCellSpec{
-			{text: "Total", bold: true, align: "C", color: colorSlate950},
-			{text: formatIndianNumber(totalOutstanding), bold: true, align: "R", color: colorEmerald800},
+			{text: "Total", bold: true, align: "L", color: colorSlate950},
+			{text: formatIndianNumber(totalOutstanding), bold: true, align: "R", color: colorSlate950},
 		},
 		7.2, 4.6, 10.55, &colorRowTint, maxY, allowPageBreak, drawHeader,
 	)
 	pdf.Ln(2.5)
+}
+
+func scheduleDueDate(start time.Time, offset int) time.Time {
+	first := time.Date(start.Year(), start.Month()+time.Month(offset), 1, 0, 0, 0, 0, start.Location())
+	day := min(start.Day(), first.AddDate(0, 1, -1).Day())
+	return first.AddDate(0, 0, day-1)
 }
 
 func renderFeeScheduleTable(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, req CreateAgreementRequest, maxY float64, allowPageBreak bool) {
@@ -1814,7 +1878,7 @@ func renderFeeScheduleTable(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, req CreateAgr
 
 	baseDate := time.Now().Local()
 	if req.Agreement.StartDate != nil && !req.Agreement.StartDate.IsZero() {
-		baseDate = req.Agreement.StartDate.Local()
+		baseDate = *req.Agreement.StartDate
 	}
 
 	c1, c2, c3 := 44.0, 72.0, pageContentW-116.0
@@ -1826,11 +1890,11 @@ func renderFeeScheduleTable(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, req CreateAgr
 			fontCfg,
 			widths,
 			[]tableCellSpec{
-				{text: "Month", bold: true, align: "C", color: colorSlate950},
-				{text: "Consultancy Fees", bold: true, align: "C", color: colorSlate950},
-				{text: "Due Date", bold: true, align: "C", color: colorSlate950},
+				{text: "Month", bold: true, align: "C", color: colorWhite},
+				{text: "Consultancy Fees", bold: true, align: "C", color: colorWhite},
+				{text: "Due Date", bold: true, align: "C", color: colorWhite},
 			},
-			8.0, 4.8, tableFontSize, &colorSlateHdr, maxY, false, nil,
+			8.0, 4.8, tableFontSize, &colorNavyHdr, maxY, false, nil,
 		)
 	}
 
@@ -1841,7 +1905,7 @@ func renderFeeScheduleTable(pdf *fpdf.Fpdf, fontCfg pdfFontConfig, req CreateAgr
 
 	feeStr := "Rs. " + formatIndianNumber(req.Agreement.ConsultingFees)
 	for i := 0; i < months; i++ {
-		due := baseDate.AddDate(0, i, 0).Format("02 Jan 2006")
+		due := scheduleDueDate(baseDate, i).Format("02 Jan 2006")
 		renderTableRow(
 			pdf,
 			fontCfg,
@@ -2223,7 +2287,7 @@ func formatTimePtrPDF(t *time.Time) string {
 	if t == nil || t.IsZero() {
 		return "-"
 	}
-	return t.Local().Format("2006-01-02")
+	return t.Format("2006-01-02")
 }
 
 func formatPDFDate(raw string) string {

@@ -98,13 +98,14 @@ type FinancialInfo struct {
 }
 
 type AgreementInfo struct {
+	ClientSignature    string              `bson:"client_signature,omitempty" json:"clientSignature,omitempty"`
 	Duration           int                 `bson:"duration,omitempty" json:"duration,omitempty" binding:"omitempty,gte=0"`
 	ResolutionDuration int                 `bson:"resolution_duration,omitempty" json:"resolutionDuration,omitempty" binding:"omitempty,gte=0"`
 	ConsultingFees     float64             `bson:"consulting_fees,omitempty" json:"consultingFees,omitempty" binding:"omitempty,gte=0"`
-	StartDate      *time.Time          `bson:"start_date,omitempty" json:"startDate,omitempty"`
-	ExecutedDate   *time.Time          `bson:"executed_date,omitempty" json:"executedDate,omitempty"`
-	PreparedBy     *primitive.ObjectID `bson:"prepared_by,omitempty" json:"preparedBy,omitempty"`
-	PreparedByName string              `bson:"prepared_by_name,omitempty" json:"preparedByName,omitempty"`
+	StartDate          *time.Time          `bson:"start_date,omitempty" json:"startDate,omitempty"`
+	ExecutedDate       *time.Time          `bson:"executed_date,omitempty" json:"executedDate,omitempty"`
+	PreparedBy         *primitive.ObjectID `bson:"prepared_by,omitempty" json:"preparedBy,omitempty"`
+	PreparedByName     string              `bson:"prepared_by_name,omitempty" json:"preparedByName,omitempty"`
 }
 
 type Lead struct {

@@ -118,10 +118,10 @@ type LeadInfoFinancial struct {
 }
 
 type LeadInfoResponse struct {
-	ID         string               `json:"id"`
-	LeadNumber string               `json:"leadNumber"`
-	Personal   LeadInfoPersonal     `json:"personal"`
-	Financial  LeadInfoFinancial    `json:"financial"`
+	ID         string                `json:"id"`
+	LeadNumber string                `json:"leadNumber"`
+	Personal   LeadInfoPersonal      `json:"personal"`
+	Financial  LeadInfoFinancial     `json:"financial"`
 	Agreement  *models.AgreementInfo `json:"agreement,omitempty"`
 }
 
